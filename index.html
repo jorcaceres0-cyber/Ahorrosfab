@@ -709,7 +709,6 @@
 
     // ================= REPARACIONES (SIN DOBLE DESCUENTO + EDITAR + ELIMINAR) =================
     function syncRepairTransaction(r) {
-      // Elimina cualquier movimiento previo ligado a esta reparación para evitar duplicados o dobles restas
       state.transactions = state.transactions.filter(t => t.repairId !== r.id);
       if (r.paid) {
         if (r.ganancia >= 0) {
