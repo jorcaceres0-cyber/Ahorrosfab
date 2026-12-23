@@ -174,6 +174,12 @@
     .plan-row.partial { border-left: 4px solid var(--amber); }
     .plan-row.missing { border-left: 4px solid var(--red); }
 
+    .split-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin: 10px 0 12px; }
+    .split-item { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+    .split-item .sname { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .split-item .sval { font-size: 16px; font-weight: 800; color: var(--green); margin-top: 3px; }
+    .split-item .spct { font-size: 10px; color: #a5b4fc; margin-top: 2px; }
+
     .donut-wrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; justify-content: center; padding: 6px 0; }
     .legend { display: flex; flex-direction: column; gap: 8px; min-width: 185px; flex: 1; }
     .legend-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
@@ -247,7 +253,7 @@
   <header>
     <div class="brand">
       <h1>Mis Finanzas</h1>
-      <small>Sin doble descuento • Grilla $2M exacta • Reventa</small>
+      <small>Reparto inteligente • Alias editable • Grilla $2M</small>
     </div>
     <div class="header-controls">
       <select id="monthFilter" style="width:auto; padding:6px 10px; font-size:12px; border-radius:999px;"></select>
@@ -266,6 +272,9 @@
         <button class="qa-btn indigo" onclick="switchTab('reparaciones')"><span>🔧</span>Reparación</button>
         <button class="qa-btn amber" onclick="switchTab('reventa')"><span>📱</span>Reventa</button>
       </div>
+
+      <!-- TARJETA INTELIGENTE: MODO DEUDAS vs REPARTO 5 BOLSILLOS -->
+      <div class="card" id="splitCardResumen"></div>
 
       <div class="card" id="debtPlannerCard"></div>
 
@@ -361,7 +370,10 @@
             <div class="sub" style="margin:0;">Alias de Bóveda de Ahorro</div>
             <div class="alias-text" id="ahorroAliasTxt">mi.ahorro.boveda</div>
           </div>
-          <button class="btn btn-primary btn-sm" onclick="copyAlias('ahorro')">Copiar Alias</button>
+          <div class="row" style="flex:0 0 auto; gap:6px;">
+            <button class="btn btn-primary btn-sm" onclick="copyAlias('ahorro')">Copiar</button>
+            <button class="btn btn-ghost btn-sm" onclick="openEditAliasModal('ahorro')">✏️</button>
+          </div>
         </div>
       </div>
 
@@ -388,6 +400,10 @@
           <button class="btn btn-primary" onclick="openPocketTransferModal()">⇄ Mover entre bolsillos</button>
         </div>
       </div>
+
+      <!-- TARJETA INTELIGENTE TAMBIÉN EN BOLSILLOS -->
+      <div class="card" id="splitCardBolsillos"></div>
+
       <div class="grid-2" id="pocketsContainer"></div>
     </section>
 
@@ -529,11 +545,15 @@
     <section id="tab-ajustes" class="tab-view">
       <div class="grid-2">
         <div class="card">
-          <div class="section-title">Regla de Reparto (% ganancia neta)</div>
-          <div class="field"><label>Bóveda de Ahorro ($2M) %</label><input type="number" id="setPctAhorro" /></div>
-          <div class="field"><label>Fondo de Emergencia %</label><input type="number" id="setPctEmergencia" /></div>
-          <div class="field"><label>Subsistencia / Comida %</label><input type="number" id="setPctSubsistencia" /></div>
-          <div class="field"><label>Salidas y Caprichos %</label><input type="number" id="setPctSalidas" /></div>
+          <div class="space-between" style="margin-bottom:8px;">
+            <div class="section-title" style="margin:0;">Regla de Reparto (5 bolsillos)</div>
+            <span class="tag green" id="pctSumTag">Total: 100%</span>
+          </div>
+          <div class="field"><label>🎯 Bóveda de Ahorro ($2M) %</label><input type="number" id="setPctAhorro" oninput="updatePctSum()" /></div>
+          <div class="field"><label>🛡️ Fondo de Emergencia %</label><input type="number" id="setPctEmergencia" oninput="updatePctSum()" /></div>
+          <div class="field"><label>🔧 Fondo de Repuestos %</label><input type="number" id="setPctRepuestos" oninput="updatePctSum()" /></div>
+          <div class="field"><label>💳 Fondo para Deudas %</label><input type="number" id="setPctDeudas" oninput="updatePctSum()" /></div>
+          <div class="field"><label>🎉 Subsistencia y Salidas %</label><input type="number" id="setPctSalidas" oninput="updatePctSum()" /></div>
           <button class="btn btn-primary btn-block" onclick="saveSettings()">Guardar Porcentajes</button>
         </div>
         <div class="card">
@@ -574,22 +594,16 @@
 
   <script>
     const FIREBASE_URL = 'https://mis-ahorros-ef392-default-rtdb.firebaseio.com/finanzas_jorge.json';
-    const STORAGE_KEY = 'finanzas_jorge_v7';
+    const STORAGE_KEY = 'finanzas_jorge_v9';
 
     // Grilla progresiva de 60 días: arranca en $1.000 / $2.000 y cierra EXACTAMENTE en $2.000.000
     function generateProgressive60Slots() {
       const amounts = [
-        // Días 1-10: muy livianos ($1.000 - $5.000) -> $29.000
         1000,1000,2000,2000,2000,3000,4000,4000,5000,5000,
-        // Días 11-20: arranque suave ($6.000 - $12.000) -> $92.000
         6000,6000,7000,8000,9000,10000,11000,11000,12000,12000,
-        // Días 21-30: paso intermedio ($14.000 - $26.000) -> $202.000
         14000,15000,16000,18000,19000,21000,22000,25000,26000,26000,
-        // Días 31-40: constancia ($28.000 - $42.000) -> $351.000
         28000,30000,31000,33000,34000,36000,38000,39000,40000,42000,
-        // Días 41-50: ritmo firme ($45.000 - $60.000) -> $530.000
         45000,47000,49000,51000,53000,55000,55000,57000,58000,60000,
-        // Días 51-60: cierre progresivo ($62.000 - $97.000) -> $796.000 (Total exacto: $2.000.000)
         62000,65000,68000,72000,76000,80000,85000,91000,97000,100000
       ];
       const currentSum = amounts.reduce((a, b) => a + b, 0);
@@ -598,7 +612,16 @@
     }
 
     const defaultState = {
-      settings: { pin: '1234', budgetSalidas: 100000, budgetCaprichos: 60000, pctAhorro: 50, pctEmergencia: 20, pctSubsistencia: 15, pctSalidas: 15 },
+      settings: {
+        pin: '1234',
+        budgetSalidas: 100000,
+        budgetCaprichos: 60000,
+        pctAhorro: 30,
+        pctEmergencia: 20,
+        pctRepuestos: 20,
+        pctDeudas: 20,
+        pctSalidas: 10
+      },
       pockets: [
         { id: 'ahorro', name: 'Bóveda de Ahorro ($2M)', icon: '🎯', alias: 'mi.ahorro.boveda', balance: 0, history: [] },
         { id: 'emergencia', name: 'Fondo de Emergencia', icon: '🛡️', alias: 'mi.fondo.emergencia', balance: 0, history: [] },
@@ -619,47 +642,99 @@
     const prevMonthISO = (ms) => { const [y, m] = ms.split('-').map(Number); return new Date(y, m - 2, 1).toISOString().slice(0, 7); };
     const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 2500); };
 
+    // REPARTO INTELIGENTE EN LOS 5 BOLSILLOS
+    function getSplitPercentages() {
+      const s = state.settings;
+      return {
+        ahorro: Number(s.pctAhorro ?? 30),
+        emergencia: Number(s.pctEmergencia ?? 20),
+        repuestos: Number(s.pctRepuestos ?? 20),
+        deudas: Number(s.pctDeudas ?? 20),
+        salidas: Number(s.pctSalidas ?? 10)
+      };
+    }
+
+    function getPocketSplitAmounts(totalAmount) {
+      const pcts = getSplitPercentages();
+      const ids = ['ahorro', 'emergencia', 'repuestos', 'deudas', 'salidas'];
+      const sumPct = ids.reduce((a, id) => a + Math.max(0, pcts[id] || 0), 0) || 100;
+      let distributed = 0;
+      const result = ids.map((id, i) => {
+        const pct = Math.max(0, pcts[id] || 0);
+        const amount = (i === ids.length - 1)
+          ? Math.max(0, Math.round(totalAmount - distributed))
+          : Math.round(totalAmount * (pct / sumPct));
+        distributed += amount;
+        const p = state.pockets.find(x => x.id === id);
+        return { id, name: p ? p.name : id, icon: p ? p.icon : '🏦', pct, amount };
+      });
+      return { result, sumPct };
+    }
+
+    function openDistributeModal(suggestedAmount) {
+      const amt = Math.max(0, Math.round(Number(suggestedAmount) || 0));
+      if (!amt) return toast('No hay excedente libre para repartir');
+      const { result } = getPocketSplitAmounts(amt);
+      const rows = result.map(r => `
+        <div class="plan-row covered" style="margin-bottom:6px;">
+          <div><strong>${r.icon} ${r.name}</strong><div class="sub">${r.pct}%</div></div>
+          <strong class="stat-val green" style="font-size:16px;">${fmt(r.amount)}</strong>
+        </div>
+      `).join('');
+      openModal(`
+        <h3>⚡ Repartir ${fmt(amt)} en tus 5 bolsillos</h3>
+        <div class="field"><label>Monto a repartir ($)</label><input type="number" id="distAmtInput" value="${amt}" oninput="updateDistPreview()" /></div>
+        <div id="distPreviewWrap">${rows}</div>
+        <div class="row" style="margin-top:12px;">
+          <button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+          <button class="btn btn-green" onclick="confirmDistribute()">✅ Confirmar reparto</button>
+        </div>
+      `);
+    }
+
+    function updateDistPreview() {
+      const amt = Math.max(0, Number(document.getElementById('distAmtInput').value) || 0);
+      const { result } = getPocketSplitAmounts(amt);
+      document.getElementById('distPreviewWrap').innerHTML = result.map(r => `
+        <div class="plan-row covered" style="margin-bottom:6px;">
+          <div><strong>${r.icon} ${r.name}</strong><div class="sub">${r.pct}%</div></div>
+          <strong class="stat-val green" style="font-size:16px;">${fmt(r.amount)}</strong>
+        </div>
+      `).join('');
+    }
+
+    function confirmDistribute() {
+      const amt = Math.max(0, Math.round(Number(document.getElementById('distAmtInput').value) || 0));
+      if (!amt) return toast('Ingresá un monto válido');
+      const { result } = getPocketSplitAmounts(amt);
+      const d = todayISO();
+      const baseId = Date.now();
+      result.forEach((r, idx) => {
+        if (r.amount <= 0) return;
+        const p = state.pockets.find(x => x.id === r.id);
+        if (p) {
+          p.balance = (Number(p.balance) || 0) + r.amount;
+          if (!Array.isArray(p.history)) p.history = [];
+          p.history.unshift({ id: baseId + idx, type: 'in', amount: r.amount, date: d, receipt: null, note: `Reparto inteligente (${r.pct}% de ${fmt(amt)})` });
+        }
+      });
+      closeModal(); renderAll(); saveToCloud(); toast(`¡${fmt(amt)} repartidos en tus 5 bolsillos!`);
+    }
+
     // SINCRONIZACIÓN DE REPARACIONES (sin doble descuento de transporte)
     function syncRepairTransaction(r) {
       state.transactions = state.transactions.filter(t => t.repairId !== r.id);
       if (r.paid === false) return;
-
       const grossBeforeTravel = (Number(r.cobrado) || 0) - (Number(r.repuesto) || 0);
       const viaje = Number(r.viaje) || 0;
       const baseId = Date.now() + Math.floor(Math.random() * 10000);
-
       if (grossBeforeTravel >= 0) {
-        state.transactions.unshift({
-          id: baseId,
-          repairId: r.id,
-          type: 'ingreso',
-          amount: grossBeforeTravel,
-          category: 'Reparaciones',
-          desc: `Arreglo: ${r.modelo} (sin repuesto)`,
-          date: r.date
-        });
+        state.transactions.unshift({ id: baseId, repairId: r.id, type: 'ingreso', amount: grossBeforeTravel, category: 'Reparaciones', desc: `Arreglo: ${r.modelo} (sin repuesto)`, date: r.date });
       } else {
-        state.transactions.unshift({
-          id: baseId,
-          repairId: r.id,
-          type: 'gasto',
-          amount: Math.abs(grossBeforeTravel),
-          category: 'Reparaciones',
-          desc: `Diferencia repuesto: ${r.modelo}`,
-          date: r.date
-        });
+        state.transactions.unshift({ id: baseId, repairId: r.id, type: 'gasto', amount: Math.abs(grossBeforeTravel), category: 'Reparaciones', desc: `Diferencia repuesto: ${r.modelo}`, date: r.date });
       }
-
       if (viaje > 0) {
-        state.transactions.unshift({
-          id: baseId + 1,
-          repairId: r.id,
-          type: 'gasto',
-          amount: viaje,
-          category: 'Transporte',
-          desc: `Uber / Viaje: ${r.modelo}`,
-          date: r.date
-        });
+        state.transactions.unshift({ id: baseId + 1, repairId: r.id, type: 'gasto', amount: viaje, category: 'Transporte', desc: `Uber / Viaje: ${r.modelo}`, date: r.date });
       }
     }
 
@@ -667,52 +742,31 @@
     function syncResaleTransaction(rv) {
       state.transactions = state.transactions.filter(t => t.resaleId !== rv.id);
       if (rv.estado !== 'vendido') return;
-
       const partsTotal = (rv.parts || []).reduce((a, p) => a + (Number(p.cost) || 0), 0);
       const grossBeforeTravel = (Number(rv.venta) || 0) - (Number(rv.compra) || 0) - partsTotal;
       const viaje = Number(rv.viaje) || 0;
       const baseId = Date.now() + Math.floor(Math.random() * 10000);
-
       if (grossBeforeTravel >= 0) {
-        state.transactions.unshift({
-          id: baseId,
-          resaleId: rv.id,
-          type: 'ingreso',
-          amount: grossBeforeTravel,
-          category: 'Reventa',
-          desc: `Reventa: ${rv.modelo} (sin compra/rep.)`,
-          date: rv.date
-        });
+        state.transactions.unshift({ id: baseId, resaleId: rv.id, type: 'ingreso', amount: grossBeforeTravel, category: 'Reventa', desc: `Reventa: ${rv.modelo} (sin compra/rep.)`, date: rv.date });
       } else {
-        state.transactions.unshift({
-          id: baseId,
-          resaleId: rv.id,
-          type: 'gasto',
-          amount: Math.abs(grossBeforeTravel),
-          category: 'Reventa',
-          desc: `Pérdida reventa: ${rv.modelo}`,
-          date: rv.date
-        });
+        state.transactions.unshift({ id: baseId, resaleId: rv.id, type: 'gasto', amount: Math.abs(grossBeforeTravel), category: 'Reventa', desc: `Pérdida reventa: ${rv.modelo}`, date: rv.date });
       }
-
       if (viaje > 0) {
-        state.transactions.unshift({
-          id: baseId + 1,
-          resaleId: rv.id,
-          type: 'gasto',
-          amount: viaje,
-          category: 'Transporte',
-          desc: `Uber / Viaje reventa: ${rv.modelo}`,
-          date: rv.date
-        });
+        state.transactions.unshift({ id: baseId + 1, resaleId: rv.id, type: 'gasto', amount: viaje, category: 'Transporte', desc: `Uber / Viaje reventa: ${rv.modelo}`, date: rv.date });
       }
     }
 
-    // AUTO-MIGRACIÓN V7: fuerza grilla exacta $2M y limpia cualquier duplicado viejo de Transporte
-    function autoMigrateV7() {
+    // AUTO-MIGRACIÓN V9
+    function autoMigrateV9() {
       let changed = false;
-
       if (!Array.isArray(state.resales)) { state.resales = []; changed = true; }
+      if (state.settings.pctRepuestos === undefined) { state.settings.pctRepuestos = 20; changed = true; }
+      if (state.settings.pctDeudas === undefined) { state.settings.pctDeudas = 20; changed = true; }
+      const sumP = (Number(state.settings.pctAhorro)||0) + (Number(state.settings.pctEmergencia)||0) + (Number(state.settings.pctRepuestos)||0) + (Number(state.settings.pctDeudas)||0) + (Number(state.settings.pctSalidas)||0);
+      if (sumP !== 100 && sumP > 100) {
+        state.settings.pctAhorro = 30; state.settings.pctEmergencia = 20; state.settings.pctRepuestos = 20; state.settings.pctDeudas = 20; state.settings.pctSalidas = 10;
+        changed = true;
+      }
 
       const gridSum = Array.isArray(state.savingsSlots) ? state.savingsSlots.reduce((a, b) => a + (Number(b.amount) || 0), 0) : 0;
       if (!Array.isArray(state.savingsSlots) || !state.savingsSlots.length || Number(state.savingsSlots[0].amount) >= 10000 || gridSum !== 2000000) {
@@ -721,25 +775,12 @@
       }
 
       if (Array.isArray(state.repairs) && state.repairs.length) {
-        const repairIds = new Set(state.repairs.map(r => r.id));
-        const repairViajes = new Set(state.repairs.map(r => Number(r.viaje) || 0).filter(v => v > 0));
-        const beforeLen = state.transactions.length;
-        state.transactions = state.transactions.filter(t => {
-          if (t.repairId && repairIds.has(t.repairId)) return true;
-          if (t.type === 'gasto' && String(t.category || '').toLowerCase() === 'transporte' && !t.repairId && !t.resaleId && repairViajes.has(Number(t.amount))) {
-            return false;
-          }
-          return true;
-        });
-        if (state.transactions.length !== beforeLen) changed = true;
-
         state.repairs.forEach(r => {
           r.ganancia = (Number(r.cobrado) || 0) - (Number(r.repuesto) || 0) - (Number(r.viaje) || 0);
           syncRepairTransaction(r);
         });
         changed = true;
       }
-
       if (Array.isArray(state.resales) && state.resales.length) {
         state.resales.forEach(rv => {
           const partsTotal = (rv.parts || []).reduce((a, p) => a + (Number(p.cost) || 0), 0);
@@ -749,7 +790,6 @@
         });
         changed = true;
       }
-
       return changed;
     }
 
@@ -801,7 +841,7 @@
           if (!Array.isArray(state.resales)) state.resales = [];
           if (!Array.isArray(state.loans)) state.loans = [];
           if (!Array.isArray(state.debts)) state.debts = [];
-          const migrated = autoMigrateV7();
+          const migrated = autoMigrateV9();
           saveLocal(); renderAll();
           if (migrated) {
             await saveToCloud(false);
@@ -841,7 +881,41 @@
     function openModal(html) { document.getElementById('modalContent').innerHTML = html; document.getElementById('modalBackdrop').classList.add('open'); }
     function closeModal() { document.getElementById('modalBackdrop').classList.remove('open'); }
     function viewFullImage(src) { openModal(`<h3>Comprobante</h3><img src="${src}" class="receipt-thumb" style="max-height:70vh;" /><button class="btn btn-ghost btn-block" style="margin-top:12px;" onclick="closeModal()">Cerrar</button>`); }
-    function copyAlias(id) { const p = state.pockets.find(x => x.id === id); if (p) { navigator.clipboard?.writeText(p.alias); toast('Alias copiado: ' + p.alias); } }
+    function copyAlias(id) {
+      const p = state.pockets.find(x => x.id === id);
+      if (!p) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(p.alias).then(() => toast('Alias copiado: ' + p.alias)).catch(() => toast(p.alias));
+      } else {
+        toast('Alias: ' + p.alias);
+      }
+    }
+
+    // EDITAR ALIAS CON MODAL PROPIO
+    function openEditAliasModal(id) {
+      const p = state.pockets.find(x => x.id === id);
+      if (!p) return;
+      openModal(`
+        <h3>✏️ Editar Alias • ${p.icon} ${p.name}</h3>
+        <div class="field"><label>Alias / CVU / CBU</label><input type="text" id="newAliasInput" value="${p.alias || ''}" placeholder="Ej: jorge.ahorro.mp" autofocus /></div>
+        <div class="field"><label>Nombre del bolsillo (opcional)</label><input type="text" id="newPocketNameInput" value="${p.name || ''}" /></div>
+        <div class="row">
+          <button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+          <button class="btn btn-green" onclick="savePocketAlias('${p.id}')">Guardar Alias</button>
+        </div>
+      `);
+    }
+
+    function savePocketAlias(id) {
+      const p = state.pockets.find(x => x.id === id);
+      if (!p) return;
+      const newAlias = document.getElementById('newAliasInput').value.trim();
+      const newName = document.getElementById('newPocketNameInput').value.trim();
+      if (!newAlias) return toast('Ingresá un alias válido');
+      p.alias = newAlias;
+      if (newName) p.name = newName;
+      closeModal(); renderAll(); saveToCloud(); toast('Alias actualizado');
+    }
 
     // ================= MOVIMIENTOS =================
     function openTxModal(type) {
@@ -890,7 +964,6 @@
       closeModal(); renderAll(); saveToCloud(); toast('Movimiento actualizado');
     }
     function deleteTx(id) {
-      if (!confirm('¿Eliminar este movimiento?')) return;
       state.transactions = state.transactions.filter(t => t.id !== id);
       renderAll(); saveToCloud(); toast('Movimiento eliminado');
     }
@@ -963,13 +1036,12 @@
     }
 
     function deleteRepair(id) {
-      if (!confirm('¿Eliminar esta reparación? También se quitan su ingreso y su gasto de viaje.')) return;
       state.repairs = state.repairs.filter(r => r.id !== id);
       state.transactions = state.transactions.filter(t => t.repairId !== id);
       renderAll(); saveToCloud(); toast('Reparación eliminada');
     }
 
-    // ================= COMPRA Y REVENTA DE CELULARES =================
+    // ================= COMPRA Y REVENTA =================
     function addResalePartRow(wrapId, onChangeFn, name = '', cost = '') {
       const wrap = document.getElementById(wrapId);
       const row = document.createElement('div');
@@ -1031,15 +1103,22 @@
     function markResaleSold(id) {
       const rv = state.resales.find(x => x.id === id);
       if (!rv) return;
-      if (!rv.venta) {
-        const v = Number(prompt(`¿A cuánto vendiste "${rv.modelo}"?`));
-        if (!v || v <= 0) return;
-        rv.venta = v;
-        rv.ganancia = rv.venta - rv.costoTotal;
-      }
+      openModal(`
+        <h3>✅ Marcar como Vendido • ${rv.modelo}</h3>
+        <div class="field"><label>Precio final de venta ($)</label><input type="number" id="soldPriceInput" value="${rv.venta || ''}" placeholder="Ej: 210000" autofocus /></div>
+        <div class="row"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" onclick="confirmResaleSold(${rv.id})">Confirmar venta</button></div>
+      `);
+    }
+    function confirmResaleSold(id) {
+      const rv = state.resales.find(x => x.id === id);
+      if (!rv) return;
+      const v = Number(document.getElementById('soldPriceInput').value) || 0;
+      if (!v) return toast('Ingresá el precio de venta');
+      rv.venta = v;
+      rv.ganancia = rv.venta - rv.costoTotal;
       rv.estado = 'vendido';
       syncResaleTransaction(rv);
-      renderAll(); saveToCloud(); toast(`¡Vendido! ${fmt(rv.ganancia)} netos`);
+      closeModal(); renderAll(); saveToCloud(); toast(`¡Vendido! ${fmt(rv.ganancia)} netos`);
     }
 
     function editResaleModal(id) {
@@ -1080,7 +1159,6 @@
     }
 
     function deleteResale(id) {
-      if (!confirm('¿Eliminar este equipo? También se quitan sus movimientos vinculados.')) return;
       state.resales = state.resales.filter(x => x.id !== id);
       state.transactions = state.transactions.filter(t => t.resaleId !== id);
       renderAll(); saveToCloud(); toast('Equipo eliminado');
@@ -1088,9 +1166,8 @@
 
     // ================= AHORRO =================
     function resetSavingsGrid() {
-      if (!confirm('¿Reiniciar la grilla progresiva exacta ($2.000.000)?')) return;
       state.savingsSlots = generateProgressive60Slots();
-      renderAll(); saveToCloud(); toast('Grilla progresiva de $2M actualizada');
+      renderAll(); saveToCloud(); toast('Grilla progresiva de $2M reiniciada');
     }
     function openSavingsModal(slotId) {
       const p = state.pockets.find(x => x.id === 'ahorro');
@@ -1126,17 +1203,16 @@
     }
 
     // ================= BOLSILLOS =================
-    function editAlias(id) { const p = state.pockets.find(x => x.id === id); const n = prompt('Nuevo alias para ' + p.name, p.alias); if (n && n.trim()) { p.alias = n.trim(); renderAll(); saveToCloud(); } }
     function openPocketDeposit(id) {
       const p = state.pockets.find(x => x.id === id);
-      openModal(`<h3>${p.icon} Ingresar a ${p.name}</h3><div class="alias-box"><div class="alias-text">${p.alias}</div><button class="btn btn-primary btn-sm" onclick="copyAlias('${p.id}')">Copiar</button></div><div class="field"><label>Monto ($)</label><input type="number" id="pkAmount" /></div><div class="field"><label>Nota</label><input type="text" id="pkNote" /></div><div class="field"><label>Comprobante (OBLIGATORIO)</label><input type="file" id="pkReceipt" accept="image/*" /></div><div class="row"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" onclick="confirmPocketDeposit('${p.id}')">Validar</button></div>`);
+      openModal(`<h3>${p.icon} Ingresar a ${p.name}</h3><div class="alias-box"><div class="alias-text">${p.alias}</div><button class="btn btn-primary btn-sm" onclick="copyAlias('${p.id}')">Copiar</button></div><div class="field"><label>Monto ($)</label><input type="number" id="pkAmount" /></div><div class="field"><label>Nota</label><input type="text" id="pkNote" /></div><div class="field"><label>Comprobante (opcional)</label><input type="file" id="pkReceipt" accept="image/*" /></div><div class="row"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" onclick="confirmPocketDeposit('${p.id}')">Validar</button></div>`);
     }
     async function confirmPocketDeposit(id) {
       const amount = Number(document.getElementById('pkAmount').value);
       const note = document.getElementById('pkNote').value.trim() || 'Transferencia';
       const file = document.getElementById('pkReceipt').files?.[0];
-      if (!amount || !file) return toast('Completá monto y comprobante');
-      const receipt = await compressImage(file);
+      if (!amount || amount <= 0) return toast('Ingresá un monto válido');
+      const receipt = file ? await compressImage(file) : null;
       const p = state.pockets.find(x => x.id === id);
       p.balance += amount; p.history.unshift({ id: Date.now(), type: 'in', amount, date: todayISO(), receipt, note });
       closeModal(); renderAll(); saveToCloud(); toast('Ingreso validado');
@@ -1215,7 +1291,6 @@
       renderAll(); saveToCloud(); toast('Préstamo cobrado');
     }
     function deleteLoan(id) {
-      if (!confirm('¿Eliminar este préstamo?')) return;
       state.loans = state.loans.filter(l => l.id !== id);
       state.transactions = state.transactions.filter(t => t.loanId !== id);
       renderAll(); saveToCloud(); toast('Préstamo eliminado');
@@ -1257,20 +1332,41 @@
     }
     function payDebtPrompt(id) {
       const d = state.debts.find(x => x.id === id);
-      const val = Number(prompt(`¿Cuánto pagaste a "${d.nombre}"? (Falta ${fmt(Math.max(0, d.total - (d.paid||0)))})`));
-      if (!val || val <= 0) return;
+      if (!d) return;
+      const falta = Math.max(0, d.total - (d.paid || 0));
+      openModal(`
+        <h3>💳 Pagar deuda • ${d.nombre}</h3>
+        <p class="sub" style="margin-bottom:10px;">Te falta pagar: <strong>${fmt(falta)}</strong></p>
+        <div class="field"><label>¿Cuánto pagaste? ($)</label><input type="number" id="payDebtAmt" value="${falta}" autofocus /></div>
+        <div class="row"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" onclick="confirmPayDebt(${d.id})">Registrar pago</button></div>
+      `);
+    }
+    function confirmPayDebt(id) {
+      const d = state.debts.find(x => x.id === id);
+      const val = Number(document.getElementById('payDebtAmt').value) || 0;
+      if (!d || val <= 0) return toast('Ingresá un monto válido');
       d.paid = (d.paid || 0) + val;
       state.transactions.unshift({ id: Date.now(), type: 'gasto', amount: val, category: 'Mercado Crédito / Deuda', desc: `Pago a ${d.nombre}`, date: todayISO() });
-      renderAll(); saveToCloud(); toast('Pago registrado');
+      closeModal(); renderAll(); saveToCloud(); toast('Pago registrado');
     }
-    function deleteDebt(id) { if (confirm('¿Eliminar deuda?')) { state.debts = state.debts.filter(d => d.id !== id); renderAll(); saveToCloud(); } }
+    function deleteDebt(id) { state.debts = state.debts.filter(d => d.id !== id); renderAll(); saveToCloud(); toast('Deuda eliminada'); }
 
     // ================= AJUSTES =================
+    function updatePctSum() {
+      const sum = (Number(document.getElementById('setPctAhorro').value)||0)
+        + (Number(document.getElementById('setPctEmergencia').value)||0)
+        + (Number(document.getElementById('setPctRepuestos').value)||0)
+        + (Number(document.getElementById('setPctDeudas').value)||0)
+        + (Number(document.getElementById('setPctSalidas').value)||0);
+      const tag = document.getElementById('pctSumTag');
+      if (tag) { tag.textContent = `Total: ${sum}%`; tag.className = 'tag ' + (sum === 100 ? 'green' : 'amber'); }
+    }
     function saveSettings() {
       const s = state.settings;
       s.pctAhorro = Number(document.getElementById('setPctAhorro').value) || 0;
       s.pctEmergencia = Number(document.getElementById('setPctEmergencia').value) || 0;
-      s.pctSubsistencia = Number(document.getElementById('setPctSubsistencia').value) || 0;
+      s.pctRepuestos = Number(document.getElementById('setPctRepuestos').value) || 0;
+      s.pctDeudas = Number(document.getElementById('setPctDeudas').value) || 0;
       s.pctSalidas = Number(document.getElementById('setPctSalidas').value) || 0;
       s.budgetSalidas = Number(document.getElementById('setBudSalidas').value) || 0;
       s.budgetCaprichos = Number(document.getElementById('setBudCaprichos').value) || 0;
@@ -1305,6 +1401,83 @@
       }).join('');
       const legend = entries.map(e => `<div class="legend-item"><span><span class="legend-dot" style="background:${e.color}"></span>${e.label}</span><strong>${fmt(e.value)} (${Math.round(e.value/total*100)}%)</strong></div>`).join('');
       wrap.innerHTML = `<svg width="132" height="132" viewBox="0 0 140 140">${slices}<text x="70" y="74" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">${centerLabel || fmt(total)}</text></svg><div class="legend">${legend}</div>`;
+    }
+
+    // TARJETA INTELIGENTE: MODO DEUDAS vs REPARTO 5 BOLSILLOS
+    function renderSplitCard(elId, saldo, porCobrarTotal, totalDeudas, nextDebt) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+
+      const poderPago = Math.max(0, saldo) + Math.max(0, porCobrarTotal);
+      const margenReal = poderPago - Math.max(0, totalDeudas);
+      const excedenteHoy = Math.max(0, saldo - Math.max(0, totalDeudas));
+
+      // MODO 1: Aún hay deuda neta (bloquea el reparto y prioriza cancelar deudas)
+      if (totalDeudas > 0 && margenReal <= 0) {
+        el.style.display = 'block';
+        el.className = 'card highlight-red';
+        el.innerHTML = `
+          <div class="space-between" style="margin-bottom:8px;">
+            <div class="section-title" style="margin:0;">🛑 Modo Cancelación de Deudas (Reparto bloqueado)</div>
+            <span class="tag red">DÉFICIT: ${fmt(margenReal)}</span>
+          </div>
+          <div class="alert red" style="margin-bottom:10px;">
+            Tus deudas suman <strong>${fmt(totalDeudas)}</strong>. Entre tu saldo (<strong>${fmt(saldo)}</strong>) y lo que tenés por cobrar (<strong>${fmt(porCobrarTotal)}</strong>) sumás <strong>${fmt(poderPago)}</strong>: todavía te faltan <strong>${fmt(Math.abs(margenReal))}</strong> para quedar en cero.
+          </div>
+          <p class="sub" style="margin-bottom:10px;">
+            El reparto en los 5 bolsillos se desbloqueará automáticamente recién cuando tengas <strong>margen positivo real</strong>. Por ahora, destiná el 100% de tus ingresos a cancelar deudas.
+          </p>
+          ${nextDebt ? `
+            <div class="plan-row missing" style="margin-bottom:0;">
+              <div>
+                <strong>Prioridad #1: ${nextDebt.nombre}</strong>
+                <div class="sub">Falta pagar ${fmt(nextDebt.falta)} ${nextDebt.vence ? '• Vence ' + nextDebt.vence : ''}</div>
+              </div>
+              <button class="btn btn-red btn-sm" onclick="payDebtPrompt(${nextDebt.id})">Destinar pago</button>
+            </div>
+          ` : ''}
+        `;
+        return;
+      }
+
+      // MODO 2: Margen proyectado positivo, pero aún no hay excedente libre en mano
+      const montoARepartir = totalDeudas > 0 ? excedenteHoy : Math.max(0, saldo);
+      if (montoARepartir <= 0) {
+        el.style.display = 'block';
+        el.className = 'card highlight-indigo';
+        el.innerHTML = `
+          <div class="space-between">
+            <div>
+              <div class="section-title" style="margin:0;">⏳ Margen proyectado positivo (${fmt(margenReal)})</div>
+              <div class="sub">Entre tu saldo y lo que te deben cubrirías tus deudas, pero hoy la plata libre en mano sigue siendo <strong>$0</strong> (está comprometida para deudas o aún falta cobrarla).</div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // MODO 3: Margen positivo real y plata libre en mano -> habilitar reparto en 5 bolsillos
+      el.style.display = 'block';
+      el.className = 'card highlight-green';
+      const { result } = getPocketSplitAmounts(montoARepartir);
+      const gridHtml = result.map(r => `
+        <div class="split-item">
+          <div class="sname">${r.icon} ${r.name}</div>
+          <div class="sval">${fmt(r.amount)}</div>
+          <div class="spct">${r.pct}%</div>
+        </div>
+      `).join('');
+
+      el.innerHTML = `
+        <div class="space-between">
+          <div>
+            <div class="section-title" style="margin:0;">✅ ¡Margen positivo real! Tenés ${fmt(montoARepartir)} libres para repartir</div>
+            <div class="sub">Tus deudas están cubiertas. Este es el reparto inteligente de tu excedente real en los 5 bolsillos:</div>
+          </div>
+          <button class="btn btn-green btn-sm" onclick="openDistributeModal(${montoARepartir})">⚡ Repartir ahora</button>
+        </div>
+        <div class="split-grid">${gridHtml}</div>
+      `;
     }
 
     function renderTransactions() {
@@ -1357,8 +1530,6 @@
 
       const activeLoans = state.loans.filter(l => !l.paid);
       const porCobrarLoans = activeLoans.reduce((a, b) => a + b.total, 0);
-      const ganLoans = activeLoans.reduce((a, b) => a + b.ganancia, 0);
-
       const pendingRepairs = state.repairs.filter(r => r.paid === false);
       const paidRepairs = state.repairs.filter(r => r.paid !== false);
       const porCobrarRep = pendingRepairs.reduce((a, b) => a + Math.max(0, b.ganancia), 0);
@@ -1375,6 +1546,11 @@
       const totalDeudas = activeDebts.reduce((a, b) => a + b.falta, 0);
       const poderPago = Math.max(0, saldo) + porCobrarTotal;
       const diffDeudas = poderPago - totalDeudas;
+
+      // Renderizar tarjetas inteligentes de reparto (después de calcular totalDeudas y activeDebts)
+      const nextDebt = activeDebts.length ? activeDebts[0] : null;
+      renderSplitCard('splitCardResumen', saldo, porCobrarTotal, totalDeudas, nextDebt);
+      renderSplitCard('splitCardBolsillos', saldo, porCobrarTotal, totalDeudas, nextDebt);
 
       const planner = document.getElementById('debtPlannerCard');
       if (!activeDebts.length) {
@@ -1436,7 +1612,7 @@
 
       // BOLSILLOS
       document.getElementById('pocketsTotalTxt').textContent = fmt(state.pockets.reduce((a,b)=>a+b.balance,0));
-      document.getElementById('pocketsContainer').innerHTML = state.pockets.map(p => `<div class="card" style="margin:0;"><div class="space-between"><strong>${p.icon} ${p.name}</strong><strong class="stat-val green" style="font-size:18px;">${fmt(p.balance)}</strong></div><div class="alias-box"><div class="alias-text">${p.alias}</div><div class="row" style="flex:0 0 auto;gap:6px;"><button class="btn btn-primary btn-sm" onclick="copyAlias('${p.id}')">Copiar</button><button class="btn btn-ghost btn-sm" onclick="editAlias('${p.id}')">✏️</button></div></div><div class="row"><button class="btn btn-green btn-sm" onclick="openPocketDeposit('${p.id}')">+ Ingresar</button><button class="btn btn-red btn-sm" onclick="openPocketWithdraw('${p.id}')">- Retirar</button><button class="btn btn-ghost btn-sm" onclick="openPocketHistory('${p.id}')">📎 (${(p.history||[]).length})</button></div></div>`).join('');
+      document.getElementById('pocketsContainer').innerHTML = state.pockets.map(p => `<div class="card" style="margin:0;"><div class="space-between"><strong>${p.icon} ${p.name}</strong><strong class="stat-val green" style="font-size:18px;">${fmt(p.balance)}</strong></div><div class="alias-box"><div class="alias-text">${p.alias}</div><div class="row" style="flex:0 0 auto;gap:6px;"><button class="btn btn-primary btn-sm" onclick="copyAlias('${p.id}')">Copiar</button><button class="btn btn-ghost btn-sm" onclick="openEditAliasModal('${p.id}')">✏️</button></div></div><div class="row"><button class="btn btn-green btn-sm" onclick="openPocketDeposit('${p.id}')">+ Ingresar</button><button class="btn btn-red btn-sm" onclick="openPocketWithdraw('${p.id}')">- Retirar</button><button class="btn btn-ghost btn-sm" onclick="openPocketHistory('${p.id}')">📎 (${(p.history||[]).length})</button></div></div>`).join('');
 
       // REPARACIONES
       document.getElementById('repPendingTotal').textContent = `Por cobrar: ${fmt(porCobrarRep)}`;
@@ -1540,16 +1716,18 @@
 
       document.getElementById('setPctAhorro').value = state.settings.pctAhorro;
       document.getElementById('setPctEmergencia').value = state.settings.pctEmergencia;
-      document.getElementById('setPctSubsistencia').value = state.settings.pctSubsistencia;
+      document.getElementById('setPctRepuestos').value = state.settings.pctRepuestos;
+      document.getElementById('setPctDeudas').value = state.settings.pctDeudas;
       document.getElementById('setPctSalidas').value = state.settings.pctSalidas;
       document.getElementById('setBudSalidas').value = state.settings.budgetSalidas;
       document.getElementById('setBudCaprichos').value = state.settings.budgetCaprichos;
+      updatePctSum();
     }
 
     buildNumpad();
     document.getElementById('loanFecha').value = todayISO();
     loadLocal();
-    autoMigrateV7();
+    autoMigrateV9();
     renderAll();
     syncFromCloud(false);
   </script>
