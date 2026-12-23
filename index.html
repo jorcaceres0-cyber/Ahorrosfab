@@ -242,7 +242,7 @@
   <header>
     <div class="brand">
       <h1>Mis Finanzas</h1>
-      <small>Editable completo • Sin doble descuento</small>
+      <small>Auto-reparación Firebase • Sin doble descuento</small>
     </div>
     <div class="header-controls">
       <select id="monthFilter" style="width:auto; padding:6px 10px; font-size:12px; border-radius:999px;"></select>
@@ -521,7 +521,7 @@
 
   <script>
     const FIREBASE_URL = 'https://mis-ahorros-ef392-default-rtdb.firebaseio.com/finanzas_jorge.json';
-    const STORAGE_KEY = 'finanzas_jorge_final';
+    const STORAGE_KEY = 'finanzas_jorge_v5';
 
     function generateRealistic60Slots() {
       const pattern = [
@@ -556,6 +556,30 @@
     const todayISO = () => new Date().toISOString().slice(0, 10);
     const prevMonthISO = (ms) => { const [y, m] = ms.split('-').map(Number); return new Date(y, m - 2, 1).toISOString().slice(0, 7); };
     const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 2500); };
+
+    // AUTO-MIGRACIÓN: limpia el gasto viejo duplicado de $7.000 (Transporte) y reemplaza la grilla vieja de $10.000
+    function autoCleanLegacyData() {
+      let changed = false;
+
+      // 1) Si el Día 1 de la grilla sigue siendo >= 10000, la reemplazamos por la realista ($1.000 a $5.000)
+      if (!Array.isArray(state.savingsSlots) || !state.savingsSlots.length || (Number(state.savingsSlots[0].amount) >= 10000)) {
+        state.savingsSlots = generateRealistic60Slots();
+        changed = true;
+      }
+
+      // 2) Si existe un gasto de Transporte viejo cuyo monto coincide con el viaje de alguna reparación ya cargada, lo quitamos
+      const repairViajes = state.repairs.map(r => Number(r.viaje) || 0).filter(v => v > 0);
+      if (repairViajes.length && Array.isArray(state.transactions)) {
+        const before = state.transactions.length;
+        state.transactions = state.transactions.filter(t => {
+          const isOldTravel = t.type === 'gasto' && String(t.category || '').toLowerCase() === 'transporte' && repairViajes.includes(Number(t.amount));
+          return !isOldTravel;
+        });
+        if (state.transactions.length !== before) changed = true;
+      }
+
+      return changed;
+    }
 
     // PIN
     function buildNumpad() {
@@ -604,9 +628,15 @@
           if (!Array.isArray(state.repairs)) state.repairs = [];
           if (!Array.isArray(state.loans)) state.loans = [];
           if (!Array.isArray(state.debts)) state.debts = [];
-          if (!Array.isArray(state.savingsSlots) || !state.savingsSlots.length) state.savingsSlots = generateRealistic60Slots();
-          saveLocal(); renderAll(); setSyncStatus('ok', 'Nube OK');
-          if (manual) toast('Sincronizado con Firebase');
+          const cleaned = autoCleanLegacyData();
+          saveLocal(); renderAll();
+          if (cleaned) {
+            await saveToCloud(false);
+            toast('Datos viejos limpiados (viaje + grilla)');
+          } else {
+            setSyncStatus('ok', 'Nube OK');
+            if (manual) toast('Sincronizado con Firebase');
+          }
         } else { await saveToCloud(false); }
       } catch { setSyncStatus('err', 'Solo local'); }
     }
@@ -640,7 +670,7 @@
     function viewFullImage(src) { openModal(`<h3>Comprobante</h3><img src="${src}" class="receipt-thumb" style="max-height:70vh;" /><button class="btn btn-ghost btn-block" style="margin-top:12px;" onclick="closeModal()">Cerrar</button>`); }
     function copyAlias(id) { const p = state.pockets.find(x => x.id === id); if (p) { navigator.clipboard?.writeText(p.alias); toast('Alias copiado: ' + p.alias); } }
 
-    // ================= MOVIMIENTOS (CREAR / EDITAR / ELIMINAR) =================
+    // ================= MOVIMIENTOS =================
     function openTxModal(type) {
       const cats = type === 'ingreso'
         ? ['Reparaciones', 'Extras / de más', 'Lo que me dan', 'Cobro de préstamo', 'Otro ingreso']
@@ -707,29 +737,21 @@
       `);
     }
 
-    // ================= REPARACIONES (SIN DOBLE DESCUENTO + EDITAR + ELIMINAR) =================
+    // ================= REPARACIONES =================
     function syncRepairTransaction(r) {
       state.transactions = state.transactions.filter(t => t.repairId !== r.id);
       if (r.paid) {
         if (r.ganancia >= 0) {
           state.transactions.unshift({
             id: Date.now() + Math.floor(Math.random() * 1000),
-            repairId: r.id,
-            type: 'ingreso',
-            amount: r.ganancia,
-            category: 'Reparaciones',
-            desc: `Ganancia neta: ${r.modelo}`,
-            date: r.date
+            repairId: r.id, type: 'ingreso', amount: r.ganancia,
+            category: 'Reparaciones', desc: `Ganancia neta: ${r.modelo}`, date: r.date
           });
         } else {
           state.transactions.unshift({
             id: Date.now() + Math.floor(Math.random() * 1000),
-            repairId: r.id,
-            type: 'gasto',
-            amount: Math.abs(r.ganancia),
-            category: 'Reparaciones',
-            desc: `Pérdida: ${r.modelo}`,
-            date: r.date
+            repairId: r.id, type: 'gasto', amount: Math.abs(r.ganancia),
+            category: 'Reparaciones', desc: `Pérdida: ${r.modelo}`, date: r.date
           });
         }
       }
@@ -744,11 +766,7 @@
       const g = c - r - v;
       box.style.display = 'flex';
       box.className = 'alert ' + (g >= 0 ? 'green' : 'red');
-      box.innerHTML = `
-        <strong>De ${fmt(c)} se descuentan ${fmt(r)} (repuesto) y ${fmt(v)} (viaje).</strong>
-        <strong>Tu ${g >= 0 ? 'ganancia neta real' : 'pérdida'} es: ${fmt(g)}</strong>
-        <span class="sub">El viaje NO se vuelve a restar después en tus gastos.</span>
-      `;
+      box.innerHTML = `<strong>De ${fmt(c)} se descuentan ${fmt(r)} (repuesto) y ${fmt(v)} (viaje).</strong><strong>Tu ${g >= 0 ? 'ganancia neta real' : 'pérdida'} es: ${fmt(g)}</strong><span class="sub">El viaje NO se vuelve a restar después en tus gastos.</span>`;
     }
 
     function saveReparacion() {
@@ -776,18 +794,9 @@
         <div class="field"><label>Precio cobrado ($)</label><input type="number" id="erCobrado" value="${r.cobrado}" /></div>
         <div class="field"><label>Costo repuesto / módulo ($)</label><input type="number" id="erRepuesto" value="${r.repuesto}" /></div>
         <div class="field"><label>Gasto de viaje ($)</label><input type="number" id="erViaje" value="${r.viaje}" /></div>
-        <div class="field">
-          <label>Estado de pago</label>
-          <select id="erEstado">
-            <option value="pagado" ${r.paid !== false ? 'selected' : ''}>✅ Ya me pagó</option>
-            <option value="pendiente" ${r.paid === false ? 'selected' : ''}>⏳ Todavía no me pagó</option>
-          </select>
-        </div>
+        <div class="field"><label>Estado de pago</label><select id="erEstado"><option value="pagado" ${r.paid !== false ? 'selected' : ''}>✅ Ya me pagó</option><option value="pendiente" ${r.paid === false ? 'selected' : ''}>⏳ Todavía no me pagó</option></select></div>
         <div class="field"><label>Fecha</label><input type="date" id="erDate" value="${r.date}" /></div>
-        <div class="row">
-          <button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
-          <button class="btn btn-green" onclick="saveEditRepair(${r.id})">Guardar cambios</button>
-        </div>
+        <div class="row"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-green" onclick="saveEditRepair(${r.id})">Guardar cambios</button></div>
       `);
     }
 
@@ -1105,11 +1114,10 @@
       const poderPago = Math.max(0, saldo) + porCobrarTotal;
       const diffDeudas = poderPago - totalDeudas;
 
-      // PLANIFICADOR DE DEUDAS
       const planner = document.getElementById('debtPlannerCard');
       if (!activeDebts.length) {
         planner.className = 'card highlight-green';
-        planner.innerHTML = `<div class="section-title">✅ Planificador de Prioridad de Deudas</div><p class="sub">No tenés deudas pendientes. Saldo real: <strong>${fmt(saldo)}</strong> • Por cobrar (préstamos + arreglos): <strong>${fmt(porCobrarTotal)}</strong>.</p>`;
+        planner.innerHTML = `<div class="section-title">✅ Planificador de Prioridad de Deudas</div><p class="sub">No tenés deudas pendientes. Saldo real: <strong>${fmt(saldo)}</strong> • Por cobrar: <strong>${fmt(porCobrarTotal)}</strong>.</p>`;
       } else {
         let pSaldo = Math.max(0, saldo), pCobrar = porCobrarTotal;
         const rows = activeDebts.map((d, i) => {
@@ -1168,17 +1176,11 @@
       document.getElementById('pocketsTotalTxt').textContent = fmt(state.pockets.reduce((a,b)=>a+b.balance,0));
       document.getElementById('pocketsContainer').innerHTML = state.pockets.map(p => `<div class="card" style="margin:0;"><div class="space-between"><strong>${p.icon} ${p.name}</strong><strong class="stat-val green" style="font-size:18px;">${fmt(p.balance)}</strong></div><div class="alias-box"><div class="alias-text">${p.alias}</div><div class="row" style="flex:0 0 auto;gap:6px;"><button class="btn btn-primary btn-sm" onclick="copyAlias('${p.id}')">Copiar</button><button class="btn btn-ghost btn-sm" onclick="editAlias('${p.id}')">✏️</button></div></div><div class="row"><button class="btn btn-green btn-sm" onclick="openPocketDeposit('${p.id}')">+ Ingresar</button><button class="btn btn-red btn-sm" onclick="openPocketWithdraw('${p.id}')">- Retirar</button><button class="btn btn-ghost btn-sm" onclick="openPocketHistory('${p.id}')">📎 (${(p.history||[]).length})</button></div></div>`).join('');
 
-      // REPARACIONES (CON EDITAR / MARCAR PAGÓ / ELIMINAR)
+      // REPARACIONES
       document.getElementById('repPendingTotal').textContent = `Por cobrar: ${fmt(porCobrarRep)}`;
       document.getElementById('repPendingList').innerHTML = pendingRepairs.map(r => `
         <div class="list-item">
-          <div class="item-left">
-            <div class="item-icon">⏳</div>
-            <div>
-              <div class="item-title">${r.modelo}</div>
-              <div class="item-meta">Cobrar ${fmt(r.cobrado)} • Rep. ${fmt(r.repuesto)} • Viaje ${fmt(r.viaje)} • ${r.date}</div>
-            </div>
-          </div>
+          <div class="item-left"><div class="item-icon">⏳</div><div><div class="item-title">${r.modelo}</div><div class="item-meta">Cobrar ${fmt(r.cobrado)} • Rep. ${fmt(r.repuesto)} • Viaje ${fmt(r.viaje)} • ${r.date}</div></div></div>
           <div class="item-right">
             <strong style="color:var(--amber);">+${fmt(r.ganancia)} netos</strong>
             <div class="actions-row">
@@ -1193,13 +1195,7 @@
       document.getElementById('repTotalGain').textContent = `Ganancia neta: ${fmt(ganRepTotal)}`;
       document.getElementById('repList').innerHTML = paidRepairs.map(r => `
         <div class="list-item">
-          <div class="item-left">
-            <div class="item-icon">✅</div>
-            <div>
-              <div class="item-title">${r.modelo}</div>
-              <div class="item-meta">Cobrado ${fmt(r.cobrado)} • Rep. ${fmt(r.repuesto)} • Viaje ${fmt(r.viaje)} • ${r.date}</div>
-            </div>
-          </div>
+          <div class="item-left"><div class="item-icon">✅</div><div><div class="item-title">${r.modelo}</div><div class="item-meta">Cobrado ${fmt(r.cobrado)} • Rep. ${fmt(r.repuesto)} • Viaje ${fmt(r.viaje)} • ${r.date}</div></div></div>
           <div class="item-right">
             <strong style="color:${r.ganancia>=0?'var(--green)':'var(--red)'};">${r.ganancia>=0?'+':''}${fmt(r.ganancia)} netos</strong>
             <div class="actions-row">
@@ -1216,13 +1212,7 @@
         const ld = l.debtId ? state.debts.find(d => String(d.id) === String(l.debtId)) : null;
         return `
           <div class="list-item">
-            <div class="item-left">
-              <div class="item-icon">${l.paid?'✅':'🤝'}</div>
-              <div>
-                <div class="item-title">${l.persona} • ${fmt(l.monto)} (${l.pct}%)</div>
-                <div class="item-meta">Vence: ${l.due} • Ganancia: ${fmt(l.ganancia)} ${ld?'• Para: '+ld.nombre:''}</div>
-              </div>
-            </div>
+            <div class="item-left"><div class="item-icon">${l.paid?'✅':'🤝'}</div><div><div class="item-title">${l.persona} • ${fmt(l.monto)} (${l.pct}%)</div><div class="item-meta">Vence: ${l.due} • Ganancia: ${fmt(l.ganancia)} ${ld?'• Para: '+ld.nombre:''}</div></div></div>
             <div class="item-right">
               <strong>${fmt(l.total)}</strong>
               <div class="actions-row">
@@ -1262,6 +1252,7 @@
     buildNumpad();
     document.getElementById('loanFecha').value = todayISO();
     loadLocal();
+    autoCleanLegacyData();
     renderAll();
     syncFromCloud(false);
   </script>
